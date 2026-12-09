@@ -4,7 +4,6 @@ import asyncio
 import threading
 import sys
 import os
-import time
 import json
 import random
 import re
@@ -22,11 +21,10 @@ ROLE_PICK_TIMEOUT = 60          # сколько секунд ждём номе�
 SCORES_FILE = "scores.json"
 BOT_OWNER = "fords228"          # твой аккаунт: команды доступны всегда
 OWNER_SIGNATURE = "Owner"       # подпись в конце сообщений !всечаты
-WATERMARK = "ALGOTOVGAME"       # подпись в правом нижнем углу консоли
+WATERMARK = "ALGOTOVGAME"
 
 # --- ТОКЕН И ПАРОЛЬ: ЧИТАЮТСЯ ИЗ ПЕРЕМЕННЫХ ОКРУЖЕНИЯ ХОСТИНГА ---
-# На хостинге создай переменные: DISCORD_TOKEN и BOT_PASSWORD (=141211)
-DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
+DISCORD_TOKEN = os.environ.get("", "")
 BOT_PASSWORD = os.environ.get("BOT_PASSWORD", "141211")
 
 # --- ЗАПАСНОЙ СПИСОК КАНАЛОВ (настоящий подтянется с сервера при запуске) ---
@@ -40,207 +38,24 @@ DEFAULT_CHANNELS = [
 CHANNELS = list(DEFAULT_CHANNELS)
 # =============================================
 
-# --- ЦВЕТА (объявлены В НАЧАЛЕ — используются везде выше, важен порядок!) ---
-COLORS = ["\033[96m", "\033[95m", "\033[93m", "\033[94m", "\033[92m"]
-RESET = "\033[0m"
-RED = "\033[91m"
-GREEN = "\033[92m"
-YELLOW = "\033[93m"
-CYAN = "\033[96m"
-BOLD = "\033[1m"
-
 # Есть ли живая консоль (на хостинге её нет — интерактив пропускаем)
 INTERACTIVE = sys.stdin.isatty()
 
-# --- БАННЕРЫ ---
-LETTERS = {
-    'W': ["█     █", "█  █  █", "█  █  █", "█  █  █", "██   ██"],
-    'E': ["███████", "█      ", "████   ", "█      ", "███████"],
-    'L': ["█      ", "█      ", "█      ", "█      ", "███████"],
-    'C': [" ██████", "█      ", "█      ", "█      ", " ██████"],
-    'O': [" █████ ", "█     █", "█     █", "█     █", " █████ "],
-    'M': ["█     █", "██   ██", "█ █ █ █", "█     █", "█     █"],
-    'A': [" █████ ", "█     █", "███████", "█     █", "█     █"],
-    'G': [" █████ ", "█     █", "█  ███ ", "█     █", " █████ "],
-    'T': ["███████", "   █   ", "   █   ", "   █   ", "   █   "],
-    'V': ["█     █", "█     █", "█     █", " █   █ ", "  ███  "],
-}
-
-def clear_screen():
-    os.system("cls" if os.name == "nt" else "clear")
-
-def term_size():
-    try:
-        return os.get_terminal_size()
-    except OSError:
-        return 80, 24
-
-def render_word(seq):
-    columns, _ = term_size()
-    rows = []
-    for i in range(5):
-        row = "  ".join(LETTERS[ch][i] for ch in seq)
-        rows.append(row.center(columns))
-    return "\n".join(rows)
-
-def center_vertical(extra_lines=12):
-    _, lines = term_size()
-    pad = max(0, (lines - extra_lines) // 2)
-    return "\n" * pad
-
-def watermark():
-    """ALGOTOVGAME в правом нижнем углу консоли."""
-    columns, _ = term_size()
-    print((CYAN + BOLD + WATERMARK + RESET).rjust(columns))
-
-def banner_show(word, cycles=2, letter_delay=0.3, shimmer_delay=0.35):
-    decos = ("✨", "🌟", "⭐", "✨")
-    for k in range(1, len(word) + 1):
-        clear_screen()
-        print(center_vertical(extra_lines=9))
-        color = COLORS[(k - 1) % len(COLORS)]
-        print(color + render_word(word[:k]) + RESET)
-        time.sleep(letter_delay)
-    for cycle in range(cycles):
-        for j, deco in enumerate(decos):
-            clear_screen()
-            color = COLORS[j % len(COLORS)]
-            print(center_vertical(extra_lines=12))
-            print((deco * 5).center(term_size()[0]))
-            print()
-            print(color + render_word(word) + RESET)
-            print()
-            print((deco * 5).center(term_size()[0]))
-            time.sleep(shimmer_delay)
-    clear_screen()
-    print(center_vertical(extra_lines=9))
-    print("\033[1m\033[92m" + render_word(word) + RESET)
-    watermark()
-    time.sleep(0.8)
-
-def welcome_console():
-    clear_screen()
-    os.system("")
-    total = 25
-    print(center_vertical(extra_lines=3))
-    for i in range(total + 1):
-        bar = "█" * i + "░" * (total - i)
-        pct = i * 100 // total
-        print(f"\r  ⏳ ЗАГРУЗКА  [{bar}] {pct}%", end="", flush=True)
-        time.sleep(0.07)
-    banner_show("WELCOME")
-    clear_screen()
-    print(center_vertical(extra_lines=10))
-    print("\033[1m\033[92m" + render_word("WELCOME") + RESET)
-    print()
-    for line in ["✨  ДОБРО ПОЖАЛОВАТЬ!  ✨", "Бот готов к работе. Приятного дня!"]:
-        print("\033[1m" + line.center(term_size()[0]) + RESET)
-        time.sleep(0.4)
-    watermark()
-    time.sleep(1.4)
-    algotovgame_console()
-
-def crash_animation():
-    columns, lines = term_size()
-    cx, cy = columns // 2, max(4, lines // 2 - 2)
-
-    # 1. Камень летит из левого верхнего угла к центру
-    steps = 22
-    for i in range(1, steps + 1):
-        clear_screen()
-        x = int(cx * i / steps)
-        y = int(cy * i / steps)
-        print("\n" * y)
-        print(" " * max(0, x - 6) + "· · ·" + "  " + "🪨")
-        time.sleep(0.045)
-
-    # 2. Удар: вспышки белым + тряска
-    for flash in range(3):
-        clear_screen()
-        print("\033[107m" + ("\n" * lines) + "\033[0m", end="")
-        time.sleep(0.05)
-        clear_screen()
-        print("\n" * (cy - 1))
-        print((" " * (cx - 2)) + "💥")
-        time.sleep(0.08)
-
-    # 3. Трещины расходятся от точки удара
-    def cracks_frame(radius):
-        grid = [[" "] * columns for _ in range(lines)]
-        dirs = [(1, 0), (-1, 0), (0, 1), (0, -1),
-                (1, 1), (1, -1), (-1, 1), (-1, -1)]
-        glyph = {(1, 0): "─", (-1, 0): "─", (0, 1): "│", (0, -1): "│",
-                 (1, 1): "╲", (-1, -1): "╲", (1, -1): "╱", (-1, 1): "╱"}
-        for dx, dy in dirs:
-            for step in range(1, radius + 1):
-                x = cx + dx * step
-                y = cy + dy * step // 2
-                if 0 <= x < columns and 0 <= y < lines:
-                    grid[y][x] = glyph[(dx, dy)]
-        grid[cy][cx] = "✳"
-        return "\n".join("".join(row) for row in grid)
-
-    max_radius = max(cx, lines)
-    for radius in range(2, max_radius, 2):
-        clear_screen()
-        print(cracks_frame(radius))
-        time.sleep(0.07)
-    time.sleep(0.6)
-
-def white_fade(step_delay=0.05):
-    columns, lines = term_size()
-    white_row = "\033[107m" + " " * columns + "\033[0m"
-    print("\033[?25l", end="")
-    for filled in range(lines + 1):
-        clear_screen()
-        for _ in range(filled):
-            print(white_row)
-        time.sleep(step_delay)
-    time.sleep(0.7)
-    print("\033[?25h", end="")
-    clear_screen()
-
-def algotovgame_console():
-    banner_show("ALGOTOVGAME", cycles=2)
-    clear_screen()
-    print(center_vertical(extra_lines=11))
-    print("\033[1m\033[94m" + render_word("ALGOTOVGAME") + RESET)
-    print()
-    for line in ["🎬  ALGOTOVGAME PRESENTS  🎬", "Запускаем систему..."]:
-        print("\033[1m" + line.center(term_size()[0]) + RESET)
-        time.sleep(0.4)
-    watermark()
-    time.sleep(1.6)
-
-    # 💥 Камень влетает в стекло
-    crash_animation()
-
-    # 🤍 Плавное побеление сверху вниз
-    white_fade()
-
-    clear_screen()
-    print("\033[1m\033[93m" + "🤖 Подключаемся к Discord...".center(term_size()[0]) + RESET)
-    watermark()
-    time.sleep(0.8)
-
-# --- ПАРоль И АНИМАЦИИ: только при живой консоли (на хостинге пропускаем) ---
+# --- ПАРОЛЬ: только при живой консоли ---
 if INTERACTIVE:
-    import getpass
     print("====================================")
-    entered_password = getpass.getpass("Введите пароль для запуска бота: ")
+    print("Введите пароль для запуска бота: ")
+    entered_password = sys.stdin.readline().strip()
     if entered_password != BOT_PASSWORD:
         print("\n❌ НЕВЕРНЫЙ ПАРОЛЬ!")
         sys.exit()
     print("✅ Пароль верный.")
-    welcome_console()
 else:
-    # Хостинг: короткая версия без анимаций
     print("✅ ALGOTOVGAME: запуск на хостинге...")
-    print("🤖 Подключаемся к Discord...")
 
 # --- DISCORD ---
 intents = discord.Intents.default()
-intents.presences = True        # видеть статусы (онлайн/AFK/не беспокоить)
+intents.presences = True
 intents.voice_states = True
 intents.members = True
 intents.message_content = True
@@ -268,6 +83,10 @@ def is_owner(ctx):
     """Только владелец бота (fords228), админам не даём."""
     return (ctx.author.name.lower() == BOT_OWNER.lower()
             or ctx.author.display_name.lower() == BOT_OWNER.lower())
+
+def name_of(member):
+    """Имя без упоминания."""
+    return member.display_name if member.display_name else member.name
 
 @bot.event
 async def on_command_error(ctx, error):
@@ -473,7 +292,7 @@ async def send_spy_log(member, text):
     log_channel = bot.get_channel(LOG_CHANNEL_ID)
     if log_channel:
         try:
-            await log_channel.send(f"🕵️ **Слежка:** {member.mention} {text}")
+            await log_channel.send(f"🕵️ **Слежка:** **{name_of(member)}** {text}")
         except discord.HTTPException:
             pass
 
@@ -528,12 +347,12 @@ def stop_timer(member):
         task.cancel()
         print(f"[ТАЙМЕР] Отменен для {member.name}")
 
-# --- КОНТРОЛЬ DISCORD (мут всех, кто ниже бота по роли) ---
+# --- КОНТРОЛЬ DISCORD (мут всех в войсе, кто не бот) ---
 async def control_mute_member(member):
     try:
-        await member.edit(mute=True, reason="Контроль: роль ниже роли бота")
-        print(f"[КОНТРОЛЬ] {member.name} замучен (роль ниже роли бота)")
-        await send_spy_log(member, "🔇 замучен ботом (Контроль Discord)")
+        await member.edit(mute=True, reason="Контроль")
+        print(f"[КОНТРОЛЬ] {member.name} замучен")
+        await send_spy_log(member, "🔇 замучен ботом (Контроль)")
     except discord.Forbidden:
         print(f"[КОНТРОЛЬ] Не хватает прав на мут {member.name}")
     except discord.HTTPException:
@@ -547,8 +366,6 @@ async def control_enforce_all():
             voice = member.voice
             if not (voice and voice.channel):
                 continue
-            if member.top_role.position >= guild.me.top_role.position:
-                continue
             if not voice.mute:
                 await control_mute_member(member)
 
@@ -560,8 +377,6 @@ async def control_release_all():
             voice = member.voice
             if not (voice and voice.channel):
                 continue
-            if member.top_role.position >= guild.me.top_role.position:
-                continue
             if voice.mute:
                 try:
                     await member.edit(mute=False, reason="Контроль выключен")
@@ -570,7 +385,6 @@ async def control_release_all():
     print("[КОНТРОЛЬ] Выключен — муты сняты")
 
 # ================= КОМАНДЫ =================
-# ГИБРИДНЫЕ: работают и как !команда, и как /команда (слеш).
 # Все команды, кроме !инфо и !ownerbot, — только для админов или владельца (fords228).
 # !всечаты и !всероли — ТОЛЬКО для владельца (fords228).
 
@@ -587,7 +401,7 @@ async def инфо(ctx, member: discord.Member = None):
     }
     status = status_map.get(member.status, "❓")
 
-    embed = discord.Embed(title=f"👤 Инфо о {member.display_name}", color=discord.Color.blue())
+    embed = discord.Embed(title=f"👤 Инфо о {name_of(member)}", color=discord.Color.blue())
     embed.set_thumbnail(url=member.avatar.url if member.avatar else member.default_avatar.url)
     embed.add_field(name="Роль", value=member.top_role.name, inline=True)
     embed.add_field(name="Статус", value=status, inline=True)
@@ -612,7 +426,7 @@ async def ownerbot(ctx):
     embed.set_thumbnail(url=ctx.guild.me.avatar.url if ctx.guild.me.avatar else ctx.guild.me.default_avatar.url)
     embed.add_field(name="👤 Ник", value="Alexander", inline=True)
     embed.add_field(name="💬 Discord", value=f"`{BOT_OWNER}`", inline=True)
-    embed.set_footer(text=f"Запросил: {ctx.author.display_name}", icon_url=ctx.author.display_avatar.url)
+    embed.set_footer(text=f"Запросил: {name_of(ctx.author)}", icon_url=ctx.author.display_avatar.url)
     await ctx.send(embed=embed)
 
 @bot.hybrid_command(name="ответ", description="Ответить на задание викторины: !ответ <число или слово>")
@@ -634,7 +448,7 @@ async def ответ(ctx, *, value: str = None):
         except ValueError:
             pass
     if not is_correct:
-        await ctx.send(f"❌ {ctx.author.mention}, не совсем. Попробуй ещё!")
+        await ctx.send(f"❌ {name_of(ctx.author)}, не совсем. Попробуй ещё!")
         return
 
     place = len(current_item["winners"]) + 1
@@ -650,7 +464,7 @@ async def ответ(ctx, *, value: str = None):
 
     medals = {1: "🥇 1-е место", 2: "🥈 2-е место", 3: "🥉 3-е место"}
     try:
-        await ctx.send(f"🎉 **Верно!** {ctx.author.mention} получает **{pts} баллов** ({medals[place]}). Ответ: **{current_item['answer']}**")
+        await ctx.send(f"🎉 **Верно!** {name_of(ctx.author)} получает **{pts} баллов** ({medals[place]}). Ответ: **{current_item['answer']}**")
     except discord.HTTPException:
         pass
     if place >= 3:
@@ -685,7 +499,7 @@ async def баллы(ctx):
 async def ban(ctx, member: discord.Member, *, reason: str = "Причина не указана"):
     try:
         await member.ban(reason=reason)
-        await ctx.send(f"🚫 {member.mention} забанен. Причина: {reason}")
+        await ctx.send(f"🚫 **{name_of(member)}** забанен. Причина: {reason}")
         await send_spy_log(member, f"🔒 забанен | причина: {reason}")
     except discord.Forbidden:
         await ctx.send("❌ У меня нет прав на бан.")
@@ -697,7 +511,7 @@ async def ban(ctx, member: discord.Member, *, reason: str = "Причина не
 async def kick(ctx, member: discord.Member, *, reason: str = "Причина не указана"):
     try:
         await member.kick(reason=reason)
-        await ctx.send(f"👋 {member.mention} кикнут. Причина: {reason}")
+        await ctx.send(f"👋 **{name_of(member)}** кикнут. Причина: {reason}")
         await send_spy_log(member, f"👋 кикнут | причина: {reason}")
     except discord.Forbidden:
         await ctx.send("❌ У меня нет прав на кик.")
@@ -734,7 +548,7 @@ async def mute(ctx, member: discord.Member, duration_minutes: int = 0, *, reason
 
     try:
         await member.add_roles(muted_role, reason=reason)
-        msg = f"🤫 {member.mention} замучен."
+        msg = f"🤫 **{name_of(member)}** замучен."
         if duration_minutes > 0:
             msg += f" На {duration_minutes} мин."
             asyncio.create_task(unmute_after(member, muted_role, duration_minutes))
@@ -759,14 +573,14 @@ async def unmute(ctx, member: discord.Member):
     if muted_role and muted_role in member.roles:
         try:
             await member.remove_roles(muted_role, reason="Размут по команде")
-            await ctx.send(f"✅ {member.mention} размучен.")
+            await ctx.send(f"✅ **{name_of(member)}** размучен.")
             await send_spy_log(member, "✅ размучен по команде")
         except discord.Forbidden:
             await ctx.send("❌ Нет прав снять роль Muted.")
         except Exception as e:
             await ctx.send(f"❌ Ошибка: {e}")
     else:
-        await ctx.send(f"{member.mention} не замучен (или роль Muted не найдена).")
+        await ctx.send(f"**{name_of(member)}** не замучен (или роль Muted не найдена).")
 
 @bot.hybrid_command(name="clear", description="Удалить сообщения в этом канале: /clear количество")
 @admin_or_owner()
@@ -850,16 +664,12 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
         await ctx.send("Напиши так:\n`!всероли снять @user` — снять все роли\n`!всероли добавить @user` — покажу список ролей с номерами")
         return
 
-    bot_role_position = ctx.guild.me.top_role.position
-
     if action.lower() == "снять":
         await ctx.defer()
         removable = [r for r in member.roles
-                     if r != ctx.guild.default_role
-                     and not r.managed
-                     and r.position < bot_role_position]
+                     if r != ctx.guild.default_role and not r.managed]
         if not removable:
-            await ctx.send(f"ℹ️ У {member.mention} нет ролей, которые я могу снять.")
+            await ctx.send(f"ℹ️ У {name_of(member)} нет ролей.")
             return
         try:
             await member.remove_roles(*removable, reason="!всероли снять (владелец)")
@@ -869,17 +679,15 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
         except Exception as e:
             await ctx.send(f"❌ Ошибка при снятии ролей: {e}")
             return
-        await ctx.send(f"✅ Снято **{len(removable)}** ролей у {member.mention}.")
+        await ctx.send(f"✅ Снято **{len(removable)}** ролей у {name_of(member)}.")
         await send_spy_log(member, f"🎭 снято ролей: {len(removable)} (!всероли)")
         return
 
-    # ===== ДОБАВИТЬ: показываем список ролей и ждём номера =====
+    # ===== ДОБАВИТЬ: показываем все роли сервера =====
     addable = [r for r in ctx.guild.roles
-               if r != ctx.guild.default_role
-               and not r.managed
-               and r.position < bot_role_position]
+               if r != ctx.guild.default_role and not r.managed]
     if not addable:
-        await ctx.send("ℹ️ Нет ролей, которые я могу выдать (все — системные или выше меня).")
+        await ctx.send("ℹ️ Нет ролей для выдачи.")
         return
 
     # Если номера уже вписали в самой команде: !всероли добавить @user 1 3 7
@@ -892,9 +700,9 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
             picked = [addable[int(n) - 1] for n in nums if 1 <= int(n) <= len(addable)]
     else:
         # Показываем список и ждём ответ владельца числами
-        lines = [f"🎭 **Роли для выдачи {member.mention}** — напиши **номера через пробел** (можно несколько), или `все`:"]
+        lines = [f"🎭 **Роли для выдачи {name_of(member)}** — напиши **номера через пробел** (можно несколько), или `все`:"]
         for i, r in enumerate(addable, start=1):
-            lines.append(f"`{i}.` {r.mention}")
+            lines.append(f"`{i}.` {r.name}")
         lines.append(f"⏱ У тебя {ROLE_PICK_TIMEOUT} секунд.")
         await ctx.send("\n".join(lines))
 
@@ -922,7 +730,7 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
     picked = list(dict.fromkeys(picked))
     picked = [r for r in picked if r not in member.roles]
     if not picked:
-        await ctx.send(f"ℹ️ У {member.mention} уже есть все выбранные роли.")
+        await ctx.send(f"ℹ️ У {name_of(member)} уже есть все выбранные роли.")
         return
 
     await ctx.defer()
@@ -938,7 +746,7 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
         except Exception:
             skipped.extend(r.name for r in batch)
 
-    result = f"✅ Выдано **{done}** ролей участнику {member.mention}."
+    result = f"✅ Выдано **{done}** ролей участнику {name_of(member)}."
     if skipped:
         result += f"\n⚠️ Не удалось выдать: {', '.join(skipped)}"
     await ctx.send(result)
@@ -1017,10 +825,8 @@ async def on_voice_state_update(member, before, after):
         stop_timer(member)
 
     # --- КОНТРОЛЬ DISCORD ---
-    if control_enabled and member.guild.me.top_role.position > 0:
-        below_bot = member.top_role.position < member.guild.me.top_role.position
-        if below_bot and after.channel and not after.mute:
-            await control_mute_member(member)
+    if control_enabled and after.channel and not after.mute:
+        await control_mute_member(member)
 
 # --- КОНСОЛЬНЫЕ ДЕЙСТВИЯ (работают только локально) ---
 def send_to_channel_prompt():
@@ -1103,10 +909,7 @@ def roles_console():
         print("\n[ОШИБКА] Пользователь не найден!")
         return
 
-    bot_pos = guild.me.top_role.position
     current = [r for r in found.roles if r != guild.default_role]
-    addable = [r for r in guild.roles
-               if r != guild.default_role and not r.managed and r.position < bot_pos]
 
     print(f"\nТекущие роли {found.name}:")
     if current:
@@ -1115,20 +918,21 @@ def roles_console():
     else:
         print("   (нет ролей)")
 
-    print("\nРоли сервера, которые я могу выдать:")
+    print("\nВсе роли сервера:")
+    addable = [r for r in guild.roles if r != guild.default_role and not r.managed]
     if addable:
         for i, r in enumerate(addable, start=1):
             print(f"   {i}. {r.name}")
     else:
-        print("   (нет доступных ролей)")
+        print("   (нет ролей)")
 
     print()
     action = input("Действие — [1] снять ВСЕ роли, [2] добавить по номерам, [3] снять по номерам: ").strip()
 
     if action == '1':
-        removable = [r for r in current if r.position < bot_pos and not r.managed]
+        removable = [r for r in current if not r.managed]
         if not removable:
-            print("\n[ИНФО] Нечего снимать (нет доступных ролей).")
+            print("\n[ИНФО] Нечего снимать (нет ролей).")
             return
         for r in removable:
             print("   •", r.name)
@@ -1193,10 +997,10 @@ def draw_menu():
     def sep():
         return "├" + "─" * col1 + "┼" + "─" * col2 + "┤"
 
-    def row(text, color=""):
+    def row(text):
         if len(text) > col2 - 2:
             text = text[:col2 - 5] + "..."
-        return "│ " + color + text.ljust(col2 - 2) + RESET + " │"
+        return "│ " + text.ljust(col2 - 2) + " │"
 
     items = [
         ("1",  "Статус таймеров"),
@@ -1216,16 +1020,14 @@ def draw_menu():
 
     print()
     print("┌" + "─" * col1 + "┬" + "─" * col2 + "┐")
-    print("│" + GREEN + BOLD + "ГЛАВНОЕ МЕНЮ БОТА".center(width) + RESET + "│")
+    print("│" + "ГЛАВНОЕ МЕНЮ БОТА".center(width) + "│")
     print(sep())
-    print("│" + CYAN + "Пункт".center(col1) + RESET + "│" + CYAN + "Действие".center(col2) + RESET + "│")
+    print("│" + "Пункт".center(col1) + "│" + "Действие".center(col2) + "│")
     print(sep())
     for num, text in items:
-        color = RED if num == "11" else ""
-        print(row(f"[{num.ljust(2)}] {text}", color))
+        print(row(f"[{num.ljust(2)}] {text}"))
         print(sep())
-    # --- интерфейс: ALGOTOVGAME в правом нижнем углу рамки ---
-    label = CYAN + BOLD + WATERMARK + RESET
+    label = WATERMARK
     pad = width - len(WATERMARK) - 1
     print("│" + " " * pad + label + " │")
     print("└" + "─" * col1 + "┴" + "─" * col2 + "┘")
@@ -1236,7 +1038,7 @@ def console_menu():
     while True:
         draw_menu()
         try:
-            choice = input(f"  {YELLOW}Нажми цифру и Enter (1-13): {RESET}").strip()
+            choice = input(f"Нажми цифру и Enter (1-13): ").strip()
         except EOFError:
             break
 
@@ -1344,7 +1146,7 @@ def console_menu():
             elif not control_enabled:
                 control_enabled = True
                 asyncio.run_coroutine_threadsafe(control_enforce_all(), bot_loop)
-                print("\n🎙 КОНТРОЛЬ ВКЛЮЧЁН: мут всем в войсе ниже роли бота.")
+                print("\n🎙 КОНТРОЛЬ ВКЛЮЧЁН: мут всем в войсе.")
             else:
                 control_enabled = False
                 asyncio.run_coroutine_threadsafe(control_release_all(), bot_loop)
