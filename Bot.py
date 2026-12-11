@@ -5,6 +5,7 @@ import threading
 import sys
 import os
 import json
+import time
 import random
 import re
 import urllib.request
@@ -17,15 +18,14 @@ TIMEOUT_MINUTES = 10
 PING_INTERVAL_MINUTES = 10
 QUIZ_INTERVAL_MINUTES = 1800
 ANSWER_TIMEOUT = 60
-ROLE_PICK_TIMEOUT = 60          # сколько секунд ждём номера ролей после списка
+ROLE_PICK_TIMEOUT = 60          # сколько секунд ждём номер канала / номера ролей
 SCORES_FILE = "scores.json"
-BOT_OWNER = "fords228"          # твой аккаунт: команды доступны всегда
-OWNER_SIGNATURE = "Owner"       # подпись в конце сообщений !всечаты
-WATERMARK = "ALGOTOVGAME"
+BOT_OWNER = "fords228"          # владелец бота
+BOT_ADMINS = ["ivan_zavarcev", "james4123"]  # админы бота
+OWNER_SIGNATURE = "Owner"       # подпись в конце сообщений !чаты
 
-# --- ТОКЕН И ПАРОЛЬ: ЧИТАЮТСЯ ИЗ ПЕРЕМЕННЫХ ОКРУЖЕНИЯ ХОСТИНГА ---
+# --- ТОКЕН: читается из переменной окружения хостинга ---
 DISCORD_TOKEN = os.environ.get("", "")
-BOT_PASSWORD = os.environ.get("BOT_PASSWORD", "141211")
 
 # --- ЗАПАСНОЙ СПИСОК КАНАЛОВ (настоящий подтянется с сервера при запуске) ---
 DEFAULT_CHANNELS = [
@@ -40,16 +40,8 @@ CHANNELS = list(DEFAULT_CHANNELS)
 
 # Есть ли живая консоль (на хостинге её нет — интерактив пропускаем)
 INTERACTIVE = sys.stdin.isatty()
-
-# --- ПАРОЛЬ: только при живой консоли ---
 if INTERACTIVE:
-    print("====================================")
-    print("Введите пароль для запуска бота: ")
-    entered_password = sys.stdin.readline().strip()
-    if entered_password != BOT_PASSWORD:
-        print("\n❌ НЕВЕРНЫЙ ПАРОЛЬ!")
-        sys.exit()
-    print("✅ Пароль верный.")
+    print("✅ Запуск с консолью — меню доступно.")
 else:
     print("✅ ALGOTOVGAME: запуск на хостинге...")
 
@@ -69,20 +61,21 @@ quiz_task_started = False
 quiz_task = None
 control_enabled = False
 
-# --- ПРОВЕРКА: АДМИН ИЛИ ВЛАДЕЛЕЦ (fords228) ---
+# --- ПРОВЕРКА: АДМИН ИЛИ ВЛАДЕЛЕЦ ---
+def is_bot_admin(ctx):
+    """Админ бота: владелец (fords228) или один из BOT_ADMINS."""
+    name = ctx.author.name.lower()
+    disp = ctx.author.display_name.lower()
+    if name == BOT_OWNER.lower() or disp == BOT_OWNER.lower():
+        return True
+    if name in BOT_ADMINS or disp in BOT_ADMINS:
+        return True
+    return ctx.author.guild_permissions.administrator
+
 def admin_or_owner():
     async def predicate(ctx):
-        if ctx.author.name.lower() == BOT_OWNER.lower():
-            return True
-        if ctx.author.display_name.lower() == BOT_OWNER.lower():
-            return True
-        return ctx.author.guild_permissions.administrator
+        return is_bot_admin(ctx)
     return commands.check(predicate)
-
-def is_owner(ctx):
-    """Только владелец бота (fords228), админам не даём."""
-    return (ctx.author.name.lower() == BOT_OWNER.lower()
-            or ctx.author.display_name.lower() == BOT_OWNER.lower())
 
 def name_of(member):
     """Имя без упоминания."""
@@ -385,8 +378,7 @@ async def control_release_all():
     print("[КОНТРОЛЬ] Выключен — муты сняты")
 
 # ================= КОМАНДЫ =================
-# Все команды, кроме !инфо и !ownerbot, — только для админов или владельца (fords228).
-# !всечаты и !всероли — ТОЛЬКО для владельца (fords228).
+# Все команды, кроме !инфо и !ownerbot, — только для админов или владельца.
 
 @bot.hybrid_command(name="инфо", description="Информация об участнике: роль, статус, баллы")
 async def инфо(ctx, member: discord.Member = None):
@@ -588,7 +580,7 @@ async def clear(ctx, amount: int = 10):
     if amount < 1 or amount > 100:
         amount = 10
     try:
-        deleted = await ctx.channel.purge(limit=amount + 1)  # +1 чтобы убрать и саму команду
+        deleted = await ctx.channel.purge(limit=amount + 1)
         await ctx.send(f"🧹 Удалено {len(deleted) - 1} сообщений.", delete_after=5)
         await send_spy_log(ctx.author, f"🧹 очищено {len(deleted) - 1} сообщений в #{ctx.channel.name}")
     except discord.Forbidden:
@@ -624,42 +616,53 @@ async def clearall(ctx, amount: int = 10):
     await ctx.send(result)
     await send_spy_log(ctx.author, f"🧹 CLEARALL: удалено {total_deleted} сообщений по всем каналам (по {amount})")
 
-@bot.hybrid_command(name="всечаты", description="Написать сообщение во ВСЕ текстовые каналы (только владелец)")
-async def всечаты(ctx, *, message: str = None):
-    # Доступно ТОЛЬКО владельцу бота (fords228)
-    if not is_owner(ctx):
-        await ctx.send("⛔ Эта команда доступна только владельцу бота.")
+@bot.hybrid_command(name="чаты", description="Написать в канал по номеру (админы бота и владелец)")
+@admin_or_owner()
+async def чаты(ctx, *, message: str = None):
+    # Показываем список каналов, потом ждём: номер канала + текст
+    chans = list(ctx.guild.text_channels)
+    if not chans:
+        await ctx.send("ℹ️ Текстовых каналов на сервере нет.")
         return
-    if not message:
-        await ctx.send("Напиши так: `!всечаты Привет, сервер!`")
+
+    lines = [f"📋 **Каналы сервера** — напиши одним сообщением: `номер канала текст сообщения`."]
+    for i, ch in enumerate(chans, start=1):
+        lines.append(f"`{i}.` {ch.mention}")
+    lines.append(f"⏱ У тебя {ROLE_PICK_TIMEOUT} секунд.")
+    await ctx.send("\n".join(lines))
+
+    def check(m):
+        return m.author.id == ctx.author.id and m.channel.id == ctx.channel.id
+
+    try:
+        reply = await bot.wait_for("message", check=check, timeout=ROLE_PICK_TIMEOUT)
+    except asyncio.TimeoutError:
+        await ctx.send("⏰ Время вышло — сообщение не отправлено.")
         return
 
-    # Сообщение отправляется от имени бота, в конце дописывается подпись Owner
-    full_text = f"{message}\n-# {OWNER_SIGNATURE}"
+    match = re.match(r"^(\d+)\s+(.+)$", reply.content.strip(), re.S)
+    if not match:
+        await ctx.send("🤷 Не распознал. Нужен формат: `номер канала текст сообщения`.")
+        return
 
-    await ctx.defer()
-    sent = 0
-    failed = []
-    for channel in ctx.guild.text_channels:
-        try:
-            await channel.send(full_text)
-            sent += 1
-        except (discord.Forbidden, discord.HTTPException):
-            failed.append(channel.name)
+    num = int(match.group(1))
+    msg_text = match.group(2).strip()
+    if not (1 <= num <= len(chans)):
+        await ctx.send(f"⚠️ Номер канала — от 1 до {len(chans)}.")
+        return
 
-    result = f"📢 Сообщение отправлено в **{sent}** каналов от имени бота."
-    if failed:
-        result += f"\n⚠️ Не удалось отправить: {', '.join(failed)}"
-    await ctx.send(result)
-    await send_spy_log(ctx.author, f"📢 рассылка во все каналы: «{message[:50]}...»")
+    target = chans[num - 1]
+    full_text = f"{msg_text}\n-# {OWNER_SIGNATURE}"
+    try:
+        await target.send(full_text)
+        await ctx.send(f"📢 Сообщение отправлено в {target.mention} от имени бота.")
+        await send_spy_log(ctx.author, f"📢 сообщение в #{target.name}: «{msg_text[:50]}...»")
+    except (discord.Forbidden, discord.HTTPException) as e:
+        await ctx.send(f"❌ Не удалось отправить: {e}")
 
 @bot.hybrid_command(name="всероли", description="Роли участника: /всероли снять @user или /всероли добавить @user [номера]")
+@admin_or_owner()
 async def всероли(ctx, action: str = None, member: discord.Member = None, *, numbers: str = None):
-    # Доступно ТОЛЬКО владельцу бота (fords228)
-    if not is_owner(ctx):
-        await ctx.send("⛔ Эта команда доступна только владельцу бота.")
-        return
-
     if action is None or member is None or action.lower() not in ("снять", "добавить"):
         await ctx.send("Напиши так:\n`!всероли снять @user` — снять все роли\n`!всероли добавить @user` — покажу список ролей с номерами")
         return
@@ -672,7 +675,7 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
             await ctx.send(f"ℹ️ У {name_of(member)} нет ролей.")
             return
         try:
-            await member.remove_roles(*removable, reason="!всероли снять (владелец)")
+            await member.remove_roles(*removable, reason="!всероли снять")
         except discord.Forbidden:
             await ctx.send("❌ У меня нет прав на управление ролями.")
             return
@@ -699,7 +702,7 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
             nums = re.findall(r"\d+", text)
             picked = [addable[int(n) - 1] for n in nums if 1 <= int(n) <= len(addable)]
     else:
-        # Показываем список и ждём ответ владельца числами
+        # Показываем список и ждём ответ числами
         lines = [f"🎭 **Роли для выдачи {name_of(member)}** — напиши **номера через пробел** (можно несколько), или `все`:"]
         for i, r in enumerate(addable, start=1):
             lines.append(f"`{i}.` {r.name}")
@@ -739,7 +742,7 @@ async def всероли(ctx, action: str = None, member: discord.Member = None,
     for i in range(0, len(picked), 10):
         batch = picked[i:i + 10]
         try:
-            await member.add_roles(*batch, reason="!всероли добавить (владелец)")
+            await member.add_roles(*batch, reason="!всероли добавить")
             done += len(batch)
         except discord.Forbidden:
             skipped.extend(r.name for r in batch)
@@ -760,8 +763,8 @@ async def on_ready():
     await bot.change_presence(
         activity=discord.Activity(type=discord.ActivityType.watching, name="за AFK")
     )
-    print(f"\n✅ Бот {bot.user} запущен и работает в фоне!")
-    print(f"👑 Владелец в коде: {BOT_OWNER} — команды доступны всегда")
+    print(f"\n✅ Бот {bot.user} запущен и работает!")
+    print(f"👑 Владелец: {BOT_OWNER} | Админы бота: {', '.join(BOT_ADMINS)}")
 
     # --- РЕГИСТРАЦИЯ СЛЕШ-КОМАНД (/{команда}) ---
     try:
@@ -886,7 +889,7 @@ def stop_quiz_from_console():
     except Exception as e:
         print(f"\n[ОШИБКА] Не удалось остановить: {e}")
 
-# ================= КОНСОЛЬ: УПРАВЛЕНИЕ РОЛЯМИ (пункт 13) =================
+# ================= КОНСОЛЬ: УПРАВЛЕНИЕ РОЛЯМИ =================
 def roles_console():
     if not bot.is_ready():
         print("\n[ОШИБКА] Бот ещё не подключился, подожди пару секунд.")
@@ -991,17 +994,6 @@ def roles_console():
 
 # ================= ГЛАВНОЕ МЕНЮ (только при живой консоли) =================
 def draw_menu():
-    col1, col2 = 7, 40
-    width = col1 + col2 + 1
-
-    def sep():
-        return "├" + "─" * col1 + "┼" + "─" * col2 + "┤"
-
-    def row(text):
-        if len(text) > col2 - 2:
-            text = text[:col2 - 5] + "..."
-        return "│ " + text.ljust(col2 - 2) + " │"
-
     items = [
         ("1",  "Статус таймеров"),
         ("2",  "Очистить все таймеры"),
@@ -1017,28 +1009,18 @@ def draw_menu():
         ("12", "Контроль Discord (вкл/выкл)"),
         ("13", "Роли: снять/выдать участнику"),
     ]
-
     print()
-    print("┌" + "─" * col1 + "┬" + "─" * col2 + "┐")
-    print("│" + "ГЛАВНОЕ МЕНЮ БОТА".center(width) + "│")
-    print(sep())
-    print("│" + "Пункт".center(col1) + "│" + "Действие".center(col2) + "│")
-    print(sep())
+    print("=== ГЛАВНОЕ МЕНЮ БОТА ===")
     for num, text in items:
-        print(row(f"[{num.ljust(2)}] {text}"))
-        print(sep())
-    label = WATERMARK
-    pad = width - len(WATERMARK) - 1
-    print("│" + " " * pad + label + " │")
-    print("└" + "─" * col1 + "┴" + "─" * col2 + "┘")
-
+        print(f"  [{num:>2}] {text}")
+    print()
 
 def console_menu():
     global control_enabled
     while True:
         draw_menu()
         try:
-            choice = input(f"Нажми цифру и Enter (1-13): ").strip()
+            choice = input("Нажми цифру и Enter (1-13): ").strip()
         except EOFError:
             break
 
@@ -1157,7 +1139,6 @@ def console_menu():
 
         else:
             print("\n[МЕНЮ] Нет такой команды. Нажми цифру от 1 до 13.")
-
 
 # Меню запускаем только если есть живая консоль (на хостинге — пропускаем)
 if INTERACTIVE:
